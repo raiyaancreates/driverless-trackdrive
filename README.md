@@ -1,9 +1,11 @@
 # Driverless trackdrive, from first lap to race pace
 
+**[▶ Run it live in your browser](https://raiyaanlikesbread.tech/driverless-trackdrive/)**
+
 A from-scratch Formula Student Driverless autonomy stack that runs in one HTML file, with no libraries and no build step.
 The car starts on a procedurally generated cone track it has never seen. On lap one it maps the track with EKF-SLAM from noisy detections. Then it closes the loop, fits a minimum-curvature racing line with a speed profile, and races nine more laps.
 
-Open `index.html` in any browser.
+Use the live link above, or open `index.html` in any browser.
 
 ## What's inside (about 600 lines of JS)
 
