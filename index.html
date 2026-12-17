@@ -53,7 +53,23 @@ aside{background:var(--panel);padding:18px 18px 20px;display:grid;gap:14px;align
 kbd{font:600 13px Barlow,sans-serif;border:1px solid var(--line);border-radius:4px;padding:0 5px}
 @media(max-width:980px){main{grid-template-columns:minmax(0,1fr)}#view{height:62vh}.steps{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media(max-width:560px){.steps{grid-template-columns:minmax(0,1fr)}input[type=range]{width:120px}}
+/* ?embed: compact view for iframes on other pages */
+#full{display:none}
+.embed header.band{padding-block:12px}
+.embed header h1,.embed header .wrap>p,.embed .chk,.embed section.band,.embed .keys{display:none}
+.embed .ctl{margin-top:0;gap:8px 14px}
+.embed #full{display:inline-flex;align-items:center;min-height:44px;color:var(--acc);font-weight:600}
+.embed body{display:flex;flex-direction:column}
+.embed main{display:contents}
+.embed #view{order:0}.embed header.band{order:1;padding-inline:16px}.embed aside{order:2}
+.embed button,.embed select{min-height:40px;padding:0 12px;font-size:15px}
+.embed input[type=range]{width:120px}
+.embed #view{height:340px;min-height:0}
+.embed #banner{font-size:20px}.embed #banner small{font-size:13px}
+.embed aside{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 16px;padding:14px 16px}
+.embed .fig{font-size:32px}.embed .fig.s{font-size:22px}
 </style>
+<script>if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embed');</script>
 </head>
 <body>
 <header class="band"><div class="wrap">
@@ -63,6 +79,7 @@ kbd{font:600 13px Barlow,sans-serif;border:1px solid var(--line);border-radius:4
 <button class="go" id="new">New track</button>
 <button id="pause">Pause</button>
 <button id="reset">Restart</button>
+<a id="full" href="./" target="_blank" rel="noopener">Open full page</a>
 <label>Sim speed<select id="spd"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
 <label>Sensor noise <b id="noiseV">1.0×</b><input type="range" id="noise" min="0.5" max="3" step="0.1" value="1"></label>
 <label>Sensor range <b id="rangeV">13 m</b><input type="range" id="range" min="8" max="20" step="1" value="13"></label>
@@ -86,7 +103,7 @@ kbd{font:600 13px Barlow,sans-serif;border:1px solid var(--line);border-radius:4
 <canvas id="chart" aria-label="Pose error over time, SLAM versus odometry only"></canvas>
 <div class="row"><div><div class="k">Map cones / pruned ghosts</div><div class="fig s" id="lms">0 / 0</div></div><div><div class="k">Map error (mean)</div><div class="fig s" id="merr">–</div></div></div>
 <div class="row"><div><div class="k">Cones hit</div><div class="fig s" id="hits">0</div></div><div><div class="k">Predicted lap</div><div class="fig s" id="pred">–</div></div></div>
-<div class="k">Keys: <kbd>Space</kbd> pause, <kbd>N</kbd> new track, <kbd>R</kbd> restart</div>
+<div class="k keys">Keys: <kbd>Space</kbd> pause, <kbd>N</kbd> new track, <kbd>R</kbd> restart</div>
 </aside>
 </main>
 
@@ -672,9 +689,13 @@ function ui() {
 }
 
 // ---------- loop ----------
-let last = performance.now(), acc = 0, uiT = 0;
+let last = performance.now(), acc = 0, uiT = 0, offscreen = false;
+// stop simulating while the view is scrolled out of sight (also works inside an iframe on another page)
+const io = new IntersectionObserver(es => { offscreen = !es[0].isIntersecting; last = performance.now(); });
+io.observe(view);
 function frame(now) {
   const dtR = Math.min(0.05, (now - last) / 1000); last = now;
+  if (offscreen) { requestAnimationFrame(frame); return; }
   if (!paused && mode !== 'dnf' && !(mode === 'done' && car.v < 0.05)) {
     acc += dtR * cfg.speed; let k = 0;
     while (acc >= DT && k < 1200) { step(); acc -= DT; k++; }
