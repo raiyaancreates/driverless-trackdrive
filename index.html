@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Driverless trackdrive stack</title>
-<meta name="claude:search" content="A browser simulation of a Formula Student Driverless autonomy stack: a car drives an unknown cone track, builds a map with EKF-SLAM from noisy detections, then optimises a racing line and speed profile and races it. Dark asphalt canvas with blue, yellow and orange cones, live telemetry, lap times and a localisation error chart. Also known as autonomous racing, SLAM demo, self-driving car simulator.">
+<meta name="description" content="A browser simulation of a Formula Student Driverless autonomy stack: a car drives an unknown cone track, builds a map with EKF-SLAM from noisy detections, then optimises a racing line and speed profile and races it. Dark asphalt canvas with blue, yellow and orange cones, live telemetry, lap times and a localisation error chart. Also known as autonomous racing, SLAM demo, self-driving car simulator.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -690,7 +690,6 @@ const setV = () => {
   cfg.noise = +$('noise').value; cfg.range = +$('range').value; cfg.alat = +$('glat').value * 9.81; cfg.speed = +$('spd').value;
   $('noiseV').textContent = cfg.noise.toFixed(1) + '×'; $('rangeV').textContent = cfg.range + ' m'; $('glatV').textContent = (+$('glat').value).toFixed(2) + ' g';
   if (race && mode === 'race') { const sp = speedProfile(race.pts); race.v = sp.v; race.t = sp.t; }
-  try { window.claude?.hot?.snapshot(() => ({ seed, noise: cfg.noise, range: cfg.range, glat: +$('glat').value, spd: cfg.speed })); } catch (e) {}
 };
 for (const id of ['noise', 'range', 'glat', 'spd']) $(id).addEventListener('input', setV);
 $('new').addEventListener('click', () => { restart((Math.random() * 1e9) | 0); setV(); });
@@ -709,8 +708,7 @@ function start(d) {
   setV();
   requestAnimationFrame(frame);
 }
-const hot = window.claude?.hot;
-if (hot && hot.ready) hot.ready(start); else start(hot?.data ?? {});
+start({});
 }
 </script>
 </body>
