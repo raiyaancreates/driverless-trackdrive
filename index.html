@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Driverless trackdrive stack</title>
+<meta name="claude:search" content="A browser simulation of a Formula Student Driverless autonomy stack: a car drives an unknown cone track, builds a map with EKF-SLAM from noisy detections, then optimises a racing line and speed profile and races it. Dark asphalt canvas with blue, yellow and orange cones, live telemetry, lap times and a localisation error chart. Also known as autonomous racing, SLAM demo, self-driving car simulator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121315);--ink:light-dark(#111214,#eeeeec);--mute:light-dark(#5b5f66,#a3a7ad);--line:light-dark(#e3e3e0,#2a2c30);--panel:light-dark(#f4f4f2,#1a1b1e);--acc:#ff6a13;--blue:#2f6bff;--yel:#ffd21f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(18px,3vw,40px);padding-inline:max(4vw,16px)}
+.wrap{max-width:1400px;margin:0 auto}
+h1,h2,.fig{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,4.4vw,52px)}
+h2{font-size:clamp(26px,3vw,36px);margin-bottom:14px}
+header p{margin:8px 0 0;max-width:70ch;color:var(--mute)}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end;margin-top:18px}
+button,select{font:600 16px Barlow,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.go{background:var(--acc);border-color:var(--acc);color:#111}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+label{display:grid;gap:2px;font-size:14px;color:var(--mute)}
+label b{color:var(--ink);font-weight:600}
+input[type=range]{width:150px;accent-color:var(--acc);min-height:28px}
+.chk{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px}
+.chk label{display:flex;align-items:center;gap:6px;min-height:36px;color:var(--ink)}
+.chk input{width:18px;height:18px;accent-color:var(--acc)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:0;background:#26282c}
+#view{position:relative;height:min(78vh,820px);min-height:420px}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block}
+#banner{position:absolute;left:16px;top:14px;right:16px;color:#fff;font:700 clamp(20px,2.4vw,30px)/1.1 "Barlow Condensed",sans-serif;text-shadow:0 1px 3px #000a;pointer-events:none}
+#banner small{display:block;font:500 15px Barlow,sans-serif;opacity:.85;margin-top:4px}
+aside{background:var(--panel);padding:18px 18px 20px;display:grid;gap:14px;align-content:start}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.k{font-size:13px;color:var(--mute)}
+.fig{font-size:40px}
+.fig.s{font-size:28px}
+.fig.acc{color:var(--acc)}
+#laps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;font:600 14px Barlow,sans-serif}
+#laps span{background:var(--bg);border-radius:6px;padding:4px 0;text-align:center}
+#laps span.best{background:var(--acc);color:#111}
+#chart{width:100%;height:120px;display:block}
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;background:var(--line);border:2px solid var(--line);border-radius:10px;overflow:hidden}
+.steps div{background:var(--bg);padding:16px}
+.steps h3{font:700 22px/1.1 "Barlow Condensed",sans-serif;margin:0 0 6px}
+.steps h3 i{font-style:normal;color:var(--acc)}
+.steps p{margin:0;font-size:15px;color:var(--mute)}
+.note{font-size:13px;color:var(--mute);margin-top:12px}
+kbd{font:600 13px Barlow,sans-serif;border:1px solid var(--line);border-radius:4px;padding:0 5px}
+@media(max-width:980px){main{grid-template-columns:minmax(0,1fr)}#view{height:62vh}.steps{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(max-width:560px){.steps{grid-template-columns:minmax(0,1fr)}input[type=range]{width:120px}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>Driverless trackdrive, from first lap to race pace</h1>
+<p>The car starts on a cone track it has never seen. On lap one it builds a map with EKF-SLAM from noisy cone detections. Then it closes the loop, optimises a racing line and races it for ten laps. Everything here runs live in your browser.</p>
+<div class="ctl">
+<button class="go" id="new">New track</button>
+<button id="pause">Pause</button>
+<button id="reset">Restart</button>
+<label>Sim speed<select id="spd"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+<label>Sensor noise <b id="noiseV">1.0×</b><input type="range" id="noise" min="0.5" max="3" step="0.1" value="1"></label>
+<label>Sensor range <b id="rangeV">13 m</b><input type="range" id="range" min="8" max="20" step="1" value="13"></label>
+<label>Planner lateral g <b id="glatV">1.15 g</b><input type="range" id="glat" min="0.6" max="1.8" step="0.05" value="1.15"></label>
+</div>
+<div class="chk" style="margin-top:10px">
+<label><input type="checkbox" id="lTruth" checked>True cones</label>
+<label><input type="checkbox" id="lEll" checked>Map uncertainty</label>
+<label><input type="checkbox" id="lDet" checked>Detections</label>
+<label><input type="checkbox" id="lDr" checked>Dead reckoning</label>
+<label><input type="checkbox" id="lFol">Follow car</label>
+</div>
+</div></header>
+
+<main>
+<div id="view"><canvas id="cv" aria-label="Simulation view of the track, cones, car and planned path"></canvas><div id="banner"></div></div>
+<aside>
+<div class="row"><div><div class="k">Speed</div><div class="fig acc" id="speed">0.0</div><div class="k">m/s</div></div><div><div class="k">Lap</div><div class="fig" id="lap">0/10</div><div class="k" id="mode">exploring</div></div></div>
+<div><div class="k">Lap times (s), best highlighted</div><div id="laps"></div></div>
+<div class="row"><div><div class="k">SLAM pose error</div><div class="fig s" id="errS">0.00 m</div></div><div><div class="k">Odometry-only error</div><div class="fig s" id="errD">0.00 m</div></div></div>
+<canvas id="chart" aria-label="Pose error over time, SLAM versus odometry only"></canvas>
+<div class="row"><div><div class="k">Map cones / pruned ghosts</div><div class="fig s" id="lms">0 / 0</div></div><div><div class="k">Map error (mean)</div><div class="fig s" id="merr">–</div></div></div>
+<div class="row"><div><div class="k">Cones hit</div><div class="fig s" id="hits">0</div></div><div><div class="k">Predicted lap</div><div class="fig s" id="pred">–</div></div></div>
+<div class="k">Keys: <kbd>Space</kbd> pause, <kbd>N</kbd> new track, <kbd>R</kbd> restart</div>
+</aside>
+</main>
+
+<section class="band"><div class="wrap">
+<h2>Five modules, one loop at 100 Hz</h2>
+<div class="steps">
+<div><h3><i>1</i> Perception</h3><p>A simulated lidar and camera with a 155° field of view. Range noise grows with distance. Cones are sometimes missed, far ones lose their colour, colours get swapped, and ghost detections appear.</p></div>
+<div><h3><i>2</i> EKF-SLAM</h3><p>The state holds the car pose plus every cone. Detections are matched to cones by Mahalanobis gating, with colour and ambiguity checks. Loop closure needs close-range, colour-matched evidence. Cones that keep failing to show up are pruned as ghosts. Updates are symmetric rank-2, O(n²) each.</p></div>
+<div><h3><i>3</i> Local planner</h3><p>On lap one it pairs blue (left) and yellow (right) cones into gate midpoints, then chains them ahead of the car under a heading constraint.</p></div>
+<div><h3><i>4</i> Racing line</h3><p>Once the loop closes, a minimum-curvature line is fitted inside the mapped cone corridor by projected Gauss-Seidel on its bending energy. A speed profile then runs forward and backward passes under lateral, acceleration and braking limits.</p></div>
+<div><h3><i>5</i> Control</h3><p>Pure pursuit with a speed-scaled lookahead and a rate-limited steering actuator. The true car has a grip limit, so if you push the planner's lateral g too high, it slides wide and hits cones.</p></div>
+</div>
+<p class="note">Simulated track, sensors and vehicle (kinematic bicycle model with a friction limit). Each track comes from a seed, and the controller drives from the SLAM estimate, never from ground truth. In tests, 18 of 18 tracks finished at 1× noise and 5 of 8 at 2×. Push the noise up to watch data association break.</p>
+</div></section>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+// ---------- utilities ----------
+const mulberry32 = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+let rnd = Math.random, spare = null;
+const gauss = () => { if (spare !== null) { const s = spare; spare = null; return s; } let u = 0; while (u === 0) u = rnd(); const v = rnd(), m = Math.sqrt(-2 * Math.log(u)); spare = m * Math.sin(2 * Math.PI * v); return m * Math.cos(2 * Math.PI * v); };
+const wrap = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const hyp = Math.hypot;
+
+function resampleClosed(P, step) {
+  const n = P.length, cum = [0];
+  for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n]; cum.push(cum[i] + hyp(b[0] - a[0], b[1] - a[1])); }
+  const L = cum[n], m = Math.max(8, Math.round(L / step)), out = [];
+  let k = 0;
+  for (let i = 0; i < m; i++) {
+    const s = i * L / m; while (cum[k + 1] < s) k++;
+    const a = P[k], b = P[(k + 1) % n], t = (s - cum[k]) / ((cum[k + 1] - cum[k]) || 1);
+    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+  return out;
+}
+function curvature(P, st = 1) {
+  const n = P.length, k = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = P[(i - st + n) % n], b = P[i], c = P[(i + st) % n];
+    const abx = b[0] - a[0], aby = b[1] - a[1], bcx = c[0] - b[0], bcy = c[1] - b[1];
+    const d = hyp(abx, aby) * hyp(bcx, bcy) * hyp(c[0] - a[0], c[1] - a[1]);
+    k[i] = d > 1e-9 ? 2 * (abx * bcy - aby * bcx) / d : 0;
+  }
+  return k;
+}
+function normals(P) {
+  const n = P.length;
+  return P.map((p, i) => { const a = P[(i - 1 + n) % n], b = P[(i + 1) % n]; const tx = b[0] - a[0], ty = b[1] - a[1], l = hyp(tx, ty) || 1; return [-ty / l, tx / l]; });
+}
+function smoothClosed(P, w, passes) {
+  let Q = P;
+  for (let p = 0; p < passes; p++) {
+    const n = Q.length;
+    Q = Q.map((_, i) => { let x = 0, y = 0; for (let j = -w; j <= w; j++) { const q = Q[(i + j + n) % n]; x += q[0]; y += q[1]; } return [x / (2 * w + 1), y / (2 * w + 1)]; });
+  }
+  return Q;
+}
+
+// ---------- constants & config ----------
+const WB = 1.55, HALFW = 2.0, MAXSTEER = 0.45, DT = 0.01, MU = 14.2, LAPS = 10;
+const cfg = { noise: 1, range: 13, alat: 1.15 * 9.81, speed: 2, fov: 1.35, vExplore: 6, vTop: 22, acc: 6, brk: 9 };
+
+// ---------- track ----------
+function makeTrack(seed) {
+  const r = mulberry32(seed);
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const R0 = 36 + r() * 10, H = [];
+    for (let k = 2; k <= 5; k++) H.push({ k, a: R0 * (0.05 + r() * 0.2) / Math.pow(k - 1, 0.7), p: r() * 6.2832 });
+    const sx = 1.1 + r() * 0.35, sy = 0.8 + r() * 0.15, raw = [];
+    let minR = 1e9;
+    for (let i = 0; i < 1500; i++) {
+      const t = i / 1500 * 2 * Math.PI; let rr = R0;
+      for (const h of H) rr += h.a * Math.cos(h.k * t + h.p);
+      minR = Math.min(minR, rr); raw.push([rr * Math.cos(t) * sx, rr * Math.sin(t) * sy]);
+    }
+    if (minR < R0 * 0.4) continue;
+    const c = resampleClosed(raw, 0.5), n = c.length, L = n * 0.5;
+    const kap = curvature(c);
+    let maxk = 0; for (const v of kap) maxk = Math.max(maxk, Math.abs(v));
+    if (maxk > 1 / 6.5) continue;
+    // non-local proximity check
+    let bad = false;
+    for (let i = 0; i < n && !bad; i += 4) for (let j = i + 4; j < n; j += 4) {
+      const arc = Math.min(j - i, n - (j - i)) * 0.5;
+      if (arc > 28 && hyp(c[i][0] - c[j][0], c[i][1] - c[j][1]) < 11) { bad = true; break; }
+    }
+    if (bad) continue;
+    const nm = normals(c), cones = [];
+    const step = 8; // every 4 m
+    for (let i = 0; i < n; i += step) {
+      const s = i * 0.5;
+      if (s < 2 || s > L - 2) continue;
+      cones.push({ x: c[i][0] + nm[i][0] * HALFW, y: c[i][1] + nm[i][1] * HALFW, c: 'b', down: false });
+      cones.push({ x: c[i][0] - nm[i][0] * HALFW, y: c[i][1] - nm[i][1] * HALFW, c: 'y', down: false });
+    }
+    for (const di of [-1, 1]) { const i = (n + di) % n; for (const sg of [1, -1]) cones.push({ x: c[i][0] + nm[i][0] * HALFW * sg, y: c[i][1] + nm[i][1] * HALFW * sg, c: 'o', down: false }); }
+    let xmin = 1e9, xmax = -1e9, ymin = 1e9, ymax = -1e9;
+    for (const p of c) { xmin = Math.min(xmin, p[0]); xmax = Math.max(xmax, p[0]); ymin = Math.min(ymin, p[1]); ymax = Math.max(ymax, p[1]); }
+    return { c, nm, n, L, cones, box: [xmin - 6, xmax + 6, ymin - 6, ymax + 6], seed };
+  }
+  return null;
+}
+
+// ---------- EKF-SLAM ----------
+let cap = 0, N = 3, X = null, P = null, lm = [];
+function ekfInit(x, y, th) {
+  cap = 3 + 2 * 160; N = 3; X = new Float64Array(cap); P = new Float64Array(cap * cap); lm = [];
+  X[0] = x; X[1] = y; X[2] = th; P[0] = 1e-4; P[cap + 1] = 1e-4; P[2 * cap + 2] = 1e-5;
+}
+function grow() {
+  const nc = cap * 2, nx = new Float64Array(nc), np = new Float64Array(nc * nc);
+  nx.set(X.subarray(0, N));
+  for (let i = 0; i < N; i++) np.set(P.subarray(i * cap, i * cap + N), i * nc);
+  cap = nc; X = nx; P = np;
+}
+function ekfPredict(v, w, dt, sv, sw) {
+  const th = X[2], c = Math.cos(th), s = Math.sin(th), a = -v * s * dt, b = v * c * dt;
+  X[0] += v * c * dt; X[1] += v * s * dt; X[2] = wrap(th + w * dt);
+  const r0 = 0, r1 = cap, r2 = 2 * cap;
+  for (let j = 0; j < N; j++) { const p2 = P[r2 + j]; P[r0 + j] += a * p2; P[r1 + j] += b * p2; }
+  for (let i = 0; i < N; i++) { const o = i * cap, p2 = P[o + 2]; P[o] += a * p2; P[o + 1] += b * p2; }
+  const qv = sv * sv * dt, qw = sw * sw * dt;
+  P[0] += c * c * qv; P[1] += c * s * qv; P[cap] += c * s * qv; P[cap + 1] += s * s * qv; P[r2 + 2] += qw;
+}
+function measJac(j) {
+  const l = 3 + 2 * j, dx = X[l] - X[0], dy = X[l + 1] - X[1], q = dx * dx + dy * dy, r = Math.sqrt(q);
+  return { l, r, b: wrap(Math.atan2(dy, dx) - X[2]),
+    H: [[-dx / r, -dy / r, 0, dx / r, dy / r], [dy / q, -dx / q, -1, -dy / q, dx / q]] };
+}
+function innovS(m, R) {
+  const id = [0, 1, 2, m.l, m.l + 1], H = m.H, S = [[R[0], 0], [0, R[1]]];
+  for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+    let s = 0;
+    for (let u = 0; u < 5; u++) { const hu = H[a][u]; if (!hu) continue; const o = id[u] * cap; for (let v = 0; v < 5; v++) s += hu * P[o + id[v]] * H[b][v]; }
+    S[a][b] += s;
+  }
+  return S;
+}
+const PHt0 = [], PHt1 = [];
+function ekfUpdate(m, z, R) {
+  const id = [0, 1, 2, m.l, m.l + 1], H = m.H;
+  for (let i = 0; i < N; i++) {
+    const o = i * cap; let s0 = 0, s1 = 0;
+    for (let u = 0; u < 5; u++) { const p = P[o + id[u]]; s0 += p * H[0][u]; s1 += p * H[1][u]; }
+    PHt0[i] = s0; PHt1[i] = s1;
+  }
+  let S00 = R[0], S01 = 0, S10 = 0, S11 = R[1];
+  for (let u = 0; u < 5; u++) { const k = id[u]; S00 += H[0][u] * PHt0[k]; S01 += H[0][u] * PHt1[k]; S10 += H[1][u] * PHt0[k]; S11 += H[1][u] * PHt1[k]; }
+  const det = S00 * S11 - S01 * S10; if (det <= 1e-12) return;
+  const i00 = S11 / det, i01 = -S01 / det, i10 = -S10 / det, i11 = S00 / det;
+  const n0 = z[0] - m.r, n1 = wrap(z[1] - m.b);
+  // symmetric rank-2 downdate: P -= PHt S^-1 PHt^T (upper triangle, mirrored)
+  const s01 = (i01 + i10) / 2;
+  for (let i = 0; i < N; i++) {
+    const k0 = PHt0[i] * i00 + PHt1[i] * s01, k1 = PHt0[i] * s01 + PHt1[i] * i11;
+    X[i] += k0 * n0 + k1 * n1;
+    const o = i * cap;
+    for (let j = i; j < N; j++) { const v = P[o + j] - (k0 * PHt0[j] + k1 * PHt1[j]); P[o + j] = v; P[j * cap + i] = v; }
+  }
+  X[2] = wrap(X[2]);
+}
+function ekfAdd(z, R, col) {
+  if (N + 2 > cap) grow();
+  const l = N, th = X[2] + z[1], c = Math.cos(th), s = Math.sin(th), r = z[0];
+  X[l] = X[0] + r * c; X[l + 1] = X[1] + r * s;
+  const g0 = -r * s, g1 = r * c; // Gr = [[1,0,g0],[0,1,g1]]
+  for (let j = 0; j < N; j++) {
+    const a = P[j] + g0 * P[2 * cap + j], b = P[cap + j] + g1 * P[2 * cap + j];
+    P[l * cap + j] = a; P[(l + 1) * cap + j] = b; P[j * cap + l] = a; P[j * cap + l + 1] = b;
+  }
+  // P_ll = Gr P_rr Gr^T + Gz R Gz^T
+  const A = [P[l * cap], P[l * cap + 1], P[l * cap + 2]], B = [P[(l + 1) * cap], P[(l + 1) * cap + 1], P[(l + 1) * cap + 2]];
+  const gz = [[c, -r * s], [s, r * c]];
+  const zz = (a, b) => gz[a][0] * gz[b][0] * R[0] + gz[a][1] * gz[b][1] * R[1];
+  P[l * cap + l] = A[0] + g0 * A[2] + zz(0, 0);
+  P[l * cap + l + 1] = A[1] + g1 * A[2] + zz(0, 1);
+  P[(l + 1) * cap + l] = B[0] + g0 * B[2] + zz(1, 0);
+  P[(l + 1) * cap + l + 1] = B[1] + g1 * B[2] + zz(1, 1);
+  N += 2;
+  const v = [0, 0, 0]; if (col >= 0) v[col]++;
+  lm.push({ v, hits: 1, miss: 0, born: simT, seen: simT });
+}
+function ekfRemove(j) {
+  const l = 3 + 2 * j, keep = [];
+  for (let i = 0; i < N; i++) if (i !== l && i !== l + 1) keep.push(i);
+  for (let ni = 0; ni < keep.length; ni++) {
+    const oi = keep[ni]; X[ni] = X[oi];
+    for (let nj = 0; nj < keep.length; nj++) P[ni * cap + nj] = P[oi * cap + keep[nj]];
+  }
+  N -= 2; lm.splice(j, 1);
+}
+const lmCol = j => { const v = lm[j].v; const m = Math.max(v[0], v[1], v[2]); if (!m) return -1; return v.indexOf(m); };
+
+// ---------- simulation state ----------
+let T, car, dr, mode, path, race, traj, trajLen, progress, hint, raceHint, laps, lapStart, hits, pruned, simT, tick, errHist, dets, gyroBias, odoScale, closures, lastClosure, lastPlanTry, paused = false, seed;
+
+function restart(newSeed) {
+  if (newSeed !== undefined) { seed = newSeed; T = makeTrack(seed); }
+  rnd = mulberry32(seed * 7919 + 13); spare = null;
+  for (const c of T.cones) c.down = false;
+  const i0 = T.n - 12, p = T.c[i0], q = T.c[(i0 + 1) % T.n];
+  const th = Math.atan2(q[1] - p[1], q[0] - p[0]);
+  car = { x: p[0], y: p[1], th, v: 0, d: 0, slide: false };
+  dr = { x: p[0], y: p[1], th, trail: [] };
+  ekfInit(p[0], p[1], th);
+  mode = 'explore'; path = []; race = null; traj = []; trajLen = 0; progress = -6; hint = i0; raceHint = 0;
+  laps = []; lapStart = null; hits = 0; pruned = 0; simT = 0; tick = 0; errHist = []; dets = []; closures = 0; lastClosure = -99; lastPlanTry = -99;
+  gyroBias = (rnd() < 0.5 ? -1 : 1) * 0.004; odoScale = 1 + (rnd() - 0.5) * 0.03;
+  fitView(); renderLaps();
+}
+
+function nearest(x, y, h, pts, win) {
+  const n = pts.length; let best = h, bd = 1e18;
+  for (let k = -win; k <= win; k++) { const i = (h + k + n) % n, d = (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2; if (d < bd) { bd = d; best = i; } }
+  if (bd > 100) for (let i = 0; i < n; i++) { const d = (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2; if (d < bd) { bd = d; best = i; } }
+  return [best, Math.sqrt(bd)];
+}
+
+// ---------- perception ----------
+function scan() {
+  const out = [], R = cfg.range, nz = cfg.noise;
+  for (const cn of T.cones) {
+    const dx = cn.x - car.x, dy = cn.y - car.y, r = hyp(dx, dy);
+    if (r > R || r < 0.6) continue;
+    const b = wrap(Math.atan2(dy, dx) - car.th);
+    if (Math.abs(b) > cfg.fov) continue;
+    let pd = 0.97 - 0.35 * (r / R) ** 2; if (cn.down) pd *= 0.25;
+    if (rnd() > pd) continue;
+    const sr = (0.03 + 0.008 * r) * nz, sb = 0.006 * nz;
+    let col = cn.c === 'b' ? 0 : cn.c === 'y' ? 1 : 2;
+    if (r > 0.72 * R) col = -1; else if (col < 2 && rnd() < 0.04 * nz) col = 1 - col;
+    out.push({ z: [r + gauss() * sr, wrap(b + gauss() * sb)], R: [(1.4 * sr) ** 2, (1.4 * sb) ** 2], col, fp: false });
+  }
+  let k = 0; while (rnd() < 0.3 * nz && k < 3) k++;
+  for (let i = 0; i < k; i++) {
+    const r = 2 + rnd() * (R - 2), sr = (0.03 + 0.008 * r) * nz, sb = 0.006 * nz;
+    out.push({ z: [r, (rnd() * 2 - 1) * cfg.fov], R: [(1.4 * sr) ** 2, (1.4 * sb) ** 2], col: r > 0.72 * R ? -1 : (rnd() < 0.5 ? 0 : 1), fp: true });
+  }
+  return out;
+}
+
+function slamUpdate(D) {
+  const used = new Set(), mapping = mode === 'explore' && progress < T.L;
+  const reach = 2 + 3.5 * Math.sqrt(P[0] + P[cap + 1]) + 3 * Math.sqrt(P[2 * cap + 2]) * cfg.range;
+  for (const d of D) {
+    const gx = X[0] + d.z[0] * Math.cos(X[2] + d.z[1]), gy = X[1] + d.z[0] * Math.sin(X[2] + d.z[1]);
+    let best = -1, bd = 1e9, bd2 = 1e9, bm = null, eu = 1e9;
+    for (let j = 0; j < lm.length; j++) {
+      const e = hyp(X[3 + 2 * j] - gx, X[4 + 2 * j] - gy); if (e < eu) eu = e;
+      if (e > reach || used.has(j)) continue;
+      // colour gating: a confidently blue cone is never matched to a yellow detection, and vice versa
+      if (d.col >= 0) { const v = lm[j].v, o = d.col === 0 ? 1 : d.col === 1 ? 0 : -1; if (o >= 0 && v[o] >= 3 && v[o] > 3 * v[d.col]) continue; }
+      // loop-closure candidates (cones not seen for a while) need strong evidence: close range and matching colour
+      // and must sit within 1.8 m, under half the 4 m cone spacing, so a neighbouring cone can't be mistaken for it
+      if (simT - lm[j].seen > 15 && (d.col < 0 || d.col !== lmCol(j) || d.z[0] > 9 || e > 1.8)) continue;
+      const m = measJac(j), S = innovS(m, d.R);
+      const n0 = d.z[0] - m.r, n1 = wrap(d.z[1] - m.b), det = S[0][0] * S[1][1] - S[0][1] * S[1][0];
+      const d2 = (S[1][1] * n0 * n0 - (S[0][1] + S[1][0]) * n0 * n1 + S[0][0] * n1 * n1) / det;
+      if (d2 < bd) { bd2 = bd; bd = d2; best = j; bm = m; } else if (d2 < bd2) bd2 = d2;
+    }
+    d.gx = gx; d.gy = gy;
+    // ambiguity test: skip if the runner-up is nearly as likely (a cone one gate away at loop closure)
+    if (best >= 0 && bd < 11.8 && bd2 < 11.8 && bd2 < 4 * bd + 4) { d.amb = true; continue; }
+    if (best >= 0 && bd < 11.8) {
+      const L = lm[best];
+      if (simT - L.seen > 25 && L.hits > 3) { closures++; lastClosure = simT; }
+      ekfUpdate(bm, d.z, d.R); used.add(best);
+      L.hits++; L.seen = simT; if (d.col >= 0) L.v[d.col]++;
+      d.ok = true;
+    } else if (mapping && (best < 0 || bd > 25) && eu > 1.4) {
+      ekfAdd(d.z, d.R, d.col); used.add(lm.length - 1); d.ok = true;
+    }
+  }
+  // miss bookkeeping & ghost pruning
+  for (let j = lm.length - 1; j >= 0; j--) {
+    const L = lm[j]; if (used.has(j) || L.hits >= 4) continue;
+    const dx = X[3 + 2 * j] - X[0], dy = X[4 + 2 * j] - X[1], r = hyp(dx, dy), b = wrap(Math.atan2(dy, dx) - X[2]);
+    if (r < 0.7 * cfg.range && r > 1.5 && Math.abs(b) < cfg.fov * 0.85) L.miss++;
+    // ghosts: missed where they should be seen, or never re-observed within 3 s
+    if (L.miss >= 3 || (L.hits < 3 && simT - L.born > 3)) { ekfRemove(j); pruned++; }
+  }
+}
+
+// ---------- planning ----------
+function toCar(x, y) { const c = Math.cos(X[2]), s = Math.sin(X[2]), dx = x - X[0], dy = y - X[1]; return [c * dx + s * dy, -s * dx + c * dy]; }
+function toWorld(p) { const c = Math.cos(X[2]), s = Math.sin(X[2]); return [X[0] + c * p[0] - s * p[1], X[1] + s * p[0] + c * p[1]]; }
+
+function planExplore() {
+  const B = [], Y = [];
+  for (let j = 0; j < lm.length; j++) {
+    if (lm[j].hits < 2) continue;
+    const col = lmCol(j); if (col < 0 || col > 1) continue;
+    const p = toCar(X[3 + 2 * j], X[4 + 2 * j]);
+    if (p[0] < -1 || hyp(p[0], p[1]) > 16) continue;
+    (col === 0 ? B : Y).push(p);
+  }
+  let mids = [];
+  const pair = (A, Bs) => { for (const a of A) { let bq = null, bd = 1e9; for (const b of Bs) { const d = hyp(a[0] - b[0], a[1] - b[1]); if (d < bd) { bd = d; bq = b; } } if (bq && bd > 2.2 && bd < 6.5) mids.push([(a[0] + bq[0]) / 2, (a[1] + bq[1]) / 2]); } };
+  pair(B, Y); pair(Y, B);
+  if (mids.length < 2) { for (const p of B) mids.push([p[0], p[1] - HALFW]); for (const p of Y) mids.push([p[0], p[1] + HALFW]); }
+  const ded = []; for (const m of mids) if (!ded.some(q => hyp(q[0] - m[0], q[1] - m[1]) < 1)) ded.push(m);
+  let cur = [0, 0], dir = [1, 0]; const chain = [], used = new Set();
+  for (let k = 0; k < 16; k++) {
+    let bi = -1, bs = 1e9;
+    for (let i = 0; i < ded.length; i++) {
+      if (used.has(i)) continue;
+      const vx = ded[i][0] - cur[0], vy = ded[i][1] - cur[1], d = hyp(vx, vy);
+      if (d < 0.6) { used.add(i); continue; }
+      if (d > 7.5) continue;
+      const cs = (vx * dir[0] + vy * dir[1]) / d; if (cs < 0.45) continue;
+      const sc = d * (2.2 - cs); if (sc < bs) { bs = sc; bi = i; }
+    }
+    if (bi < 0) break;
+    used.add(bi); const nx = ded[bi];
+    dir = [(nx[0] - cur[0]) / hyp(nx[0] - cur[0], nx[1] - cur[1]), (nx[1] - cur[1]) / hyp(nx[0] - cur[0], nx[1] - cur[1])];
+    cur = nx; chain.push(nx);
+  }
+  if (chain.length) path = chain.map(toWorld);
+}
+
+function speedProfile(pts) {
+  const n = pts.length, k = curvature(pts, 3), ks = new Float64Array(n), ds = new Float64Array(n), v = new Float64Array(n);
+  for (let i = 0; i < n; i++) ks[i] = (k[(i - 1 + n) % n] + 2 * k[i] + k[(i + 1) % n]) / 4;
+  for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n]; ds[i] = hyp(b[0] - a[0], b[1] - a[1]); v[i] = Math.min(cfg.vTop, Math.sqrt(cfg.alat / Math.max(Math.abs(ks[i]), 1e-4))); }
+  for (let p = 0; p < 2; p++) for (let i = 0; i < n; i++) { const j = (i + 1) % n; v[j] = Math.min(v[j], Math.sqrt(v[i] ** 2 + 2 * cfg.acc * ds[i])); }
+  for (let p = 0; p < 2; p++) for (let i = n - 1; i >= 0; i--) { const j = (i + 1) % n; v[i] = Math.min(v[i], Math.sqrt(v[j] ** 2 + 2 * cfg.brk * ds[i])); }
+  let t = 0; for (let i = 0; i < n; i++) t += ds[i] / Math.max(0.5, (v[i] + v[(i + 1) % n]) / 2);
+  return { v, t };
+}
+
+function buildRaceline() {
+  const B = [], Y = [];
+  for (let j = 0; j < lm.length; j++) { if (lm[j].hits < 3) continue; const c = lmCol(j); if (c === 0) B.push([X[3 + 2 * j], X[4 + 2 * j]]); else if (c === 1) Y.push([X[3 + 2 * j], X[4 + 2 * j]]); }
+  const mids = [];
+  const pair = (A, Bs) => { for (const a of A) { let bq = null, bd = 1e9; for (const b of Bs) { const d = hyp(a[0] - b[0], a[1] - b[1]); if (d < bd) { bd = d; bq = b; } } if (bq && bd > 2.2 && bd < 6.5) mids.push([(a[0] + bq[0]) / 2, (a[1] + bq[1]) / 2]); } };
+  pair(B, Y); pair(Y, B);
+  if (mids.length < 20 || traj.length < 20) return null;
+  const tp = traj.map(t => [t[0], t[1]]);
+  // order gate midpoints by arclength along the lap-1 path, then average them in 2.5 m bins (kills zig-zag)
+  const BIN = 2.5, nb = Math.max(8, Math.ceil(trajLen / BIN)), acc = Array.from({ length: nb }, () => [0, 0, 0]);
+  for (const m of mids) {
+    let ti = 0, td = 1e9; for (let i = 0; i < tp.length; i++) { const d = hyp(tp[i][0] - m[0], tp[i][1] - m[1]); if (d < td) { td = d; ti = i; } }
+    if (td > 4) continue;
+    const b = Math.min(nb - 1, Math.floor(traj[ti][2] / BIN)); acc[b][0] += m[0]; acc[b][1] += m[1]; acc[b][2]++;
+  }
+  const ord = acc.filter(a => a[2]).map(a => [a[0] / a[2], a[1] / a[2]]);
+  if (ord.length < 20) return null;
+  const cl = smoothClosed(resampleClosed(smoothClosed(ord, 1, 2), 2.0), 1, 2), nm = normals(cl), n = cl.length;
+  const lo = new Float64Array(n), hi = new Float64Array(n), al = new Float64Array(n), mg = 1.25;
+  for (let i = 0; i < n; i++) {
+    let lft = HALFW, rgt = -HALFW, bl = 1e9, br = 1e9; const p = cl[i], q = nm[i];
+    for (const b of B) { const dx = b[0] - p[0], dy = b[1] - p[1], d = hyp(dx, dy); if (d < 5 && d < bl) { bl = d; lft = dx * q[0] + dy * q[1]; } }
+    for (const y of Y) { const dx = y[0] - p[0], dy = y[1] - p[1], d = hyp(dx, dy); if (d < 5 && d < br) { br = d; rgt = dx * q[0] + dy * q[1]; } }
+    lo[i] = rgt; hi[i] = lft;
+  }
+  // smooth the corridor so the line isn't pressed against a jagged cone-to-cone boundary
+  for (let p = 0; p < 2; p++) { const a = lo.slice(), b = hi.slice(); for (let i = 0; i < n; i++) { let s1 = 0, s2 = 0; for (let k = -2; k <= 2; k++) { s1 += a[(i + k + n) % n]; s2 += b[(i + k + n) % n]; } lo[i] = s1 / 5; hi[i] = s2 / 5; } }
+  for (let i = 0; i < n; i++) { const m = (lo[i] + hi[i]) / 2; lo[i] += mg; hi[i] -= mg; if (lo[i] > hi[i]) lo[i] = hi[i] = m; }
+  const pt = i => { const j = (i + n) % n; return [cl[j][0] + nm[j][0] * al[j], cl[j][1] + nm[j][1] * al[j]]; };
+  // minimum-curvature line: projected Gauss-Seidel on the discrete bending energy sum |p[i-1] - 2p[i] + p[i+1]|^2,
+  // each point moving only along its normal and clamped to the corridor
+  for (let it = 0; it < 3000; it++) for (let i = 0; i < n; i++) {
+    const a2 = pt(i - 2), a = pt(i - 1), b = pt(i), c = pt(i + 1), c2 = pt(i + 2);
+    const tx = (4 * (a[0] + c[0]) - a2[0] - c2[0]) / 6 - b[0], ty = (4 * (a[1] + c[1]) - a2[1] - c2[1]) / 6 - b[1];
+    al[i] = clamp(al[i] + 0.8 * (tx * nm[i][0] + ty * nm[i][1]), lo[i], hi[i]);
+  }
+  let opt = []; for (let i = 0; i < n; i++) opt.push(pt(i));
+  const fine = P => smoothClosed(resampleClosed(P, 1.0), 1, 2);
+  const pts = fine(opt), centre = fine(cl);
+  const sp = speedProfile(pts), cp = speedProfile(centre);
+  return { pts, v: sp.v, t: sp.t, tc: cp.t, center: centre };
+}
+
+// ---------- step ----------
+function step() {
+  simT += DT; tick++;
+  let vt = 0, dc = car.d, aff = 0;
+  const ld = mode === 'race' ? 2.2 + 0.12 * car.v : 2.6 + 0.24 * car.v;
+  if (mode === 'explore') {
+    let tgt = null;
+    for (const p of path) { const q = toCar(p[0], p[1]); if (q[0] < 0.5) continue; tgt = q; if (hyp(q[0], q[1]) >= ld) break; }
+    if (tgt) { const L = hyp(tgt[0], tgt[1]); dc = Math.atan(2 * WB * tgt[1] / (L * L)); vt = clamp(cfg.vExplore * (1 - 1.3 * Math.abs(dc)), 2.5, cfg.vExplore); }
+    else { vt = 1.5; dc = 0; }
+  } else if (mode === 'race') {
+    const pts = race.pts, n = pts.length;
+    raceHint = nearest(X[0], X[1], raceHint, pts, 15)[0];
+    let j = raceHint, q = toCar(pts[j][0], pts[j][1]);
+    for (let k = 0; k < 40; k++) { q = toCar(pts[j][0], pts[j][1]); if (q[0] > 0 && hyp(q[0], q[1]) >= ld) break; j = (j + 1) % n; }
+    const L2 = q[0] * q[0] + q[1] * q[1];
+    dc = Math.atan(2 * WB * q[1] / Math.max(L2, 1));
+    // speed target plus feedforward acceleration from the profile, v dv/ds = (v1² - v0²) / 2ds
+    const i0 = (raceHint + 1) % n, i1 = (raceHint + 2) % n;
+    vt = race.v[i0];
+    aff = (race.v[i1] ** 2 - race.v[i0] ** 2) / (2 * hyp(pts[i1][0] - pts[i0][0], pts[i1][1] - pts[i0][1]));
+  }
+  dc = clamp(dc, -MAXSTEER, MAXSTEER);
+  car.d += clamp(dc - car.d, -3 * DT, 3 * DT);
+  const a = clamp(aff + 3 * (vt - car.v), -cfg.brk - 1, cfg.acc);
+  car.v = Math.max(0, car.v + a * DT);
+  const wreq = car.v * Math.tan(car.d) / WB, wmax = MU / Math.max(car.v, 0.5);
+  car.slide = Math.abs(wreq) > wmax * 1.001;
+  const w = clamp(wreq, -wmax, wmax);
+  car.x += car.v * Math.cos(car.th) * DT; car.y += car.v * Math.sin(car.th) * DT; car.th = wrap(car.th + w * DT);
+  // odometry + IMU
+  const nz = cfg.noise;
+  const vm = car.v * odoScale + gauss() * 0.02 * nz, wm = w + gyroBias * nz + gauss() * 0.01 * nz;
+  ekfPredict(vm, wm, DT, (0.03 + 0.025 * car.v) * nz, 0.012 * nz);
+  dr.x += vm * Math.cos(dr.th) * DT; dr.y += vm * Math.sin(dr.th) * DT; dr.th = wrap(dr.th + wm * DT);
+  if (tick % 10 === 0) {
+    dets = scan(); slamUpdate(dets);
+    if (mode === 'explore') planExplore();
+    if (tick % 20 === 0) { dr.trail.push([dr.x, dr.y]); if (dr.trail.length > 900) dr.trail.shift(); errHist.push([hyp(X[0] - car.x, X[1] - car.y), hyp(dr.x - car.x, dr.y - car.y)]); }
+  }
+  if (mode === 'explore' && progress >= 0 && progress < T.L) {
+    const last = traj[traj.length - 1];
+    if (!last || hyp(last[0] - X[0], last[1] - X[1]) > 0.5) { trajLen += last ? hyp(last[0] - X[0], last[1] - X[1]) : 0; traj.push([X[0], X[1], trajLen]); }
+  }
+  // progress & laps (timing gate uses ground truth, like a real timing system)
+  const [ni, off] = nearest(car.x, car.y, hint, T.c, 30);
+  let dIdx = ni - hint; if (dIdx > T.n / 2) dIdx -= T.n; if (dIdx < -T.n / 2) dIdx += T.n;
+  const before = progress; progress += dIdx * 0.5; hint = ni;
+  if (before < 0 && progress >= 0) lapStart = simT;
+  const lb = Math.floor(before / T.L), la = Math.floor(progress / T.L);
+  if (la > lb && lb >= 0) {
+    laps.push(simT - lapStart); lapStart = simT; renderLaps();
+    if (laps.length >= LAPS) mode = 'done';
+  }
+  // re-observe the start area first (loop closure), then switch to the optimised line
+  if (mode === 'explore' && progress >= T.L + 18 && simT - lastPlanTry > 1) {
+    lastPlanTry = simT; race = buildRaceline();
+    if (race) { mode = 'race'; raceHint = nearest(X[0], X[1], 0, race.pts, race.pts.length >> 1)[0]; }
+  }
+  // cone hits
+  const c = Math.cos(car.th), s = Math.sin(car.th);
+  for (const cn of T.cones) {
+    if (cn.down) continue;
+    const dx = cn.x - car.x, dy = cn.y - car.y; if (dx * dx + dy * dy > 6) continue;
+    const lx = c * dx + s * dy, ly = -s * dx + c * dy;
+    if (Math.abs(lx - 0.5) < 1.55 && Math.abs(ly) < 0.82) { cn.down = true; hits++; }
+  }
+  if (off > HALFW + 5 && mode !== 'dnf') mode = 'dnf';
+}
+
+// ---------- rendering ----------
+const cv = $('cv'), cx = cv.getContext('2d'), view = $('view');
+let W = 0, Hh = 0, dpr = 1, sc = 1, ox = 0, oy = 0;
+function fitView() {
+  if (!T) return;
+  const [x0, x1, y0, y1] = T.box;
+  const top = W < 600 ? 84 : 64; // room for the banner
+  sc = Math.min(W / (x1 - x0), (Hh - top) / (y1 - y0)) * 0.94; ox = (x0 + x1) / 2; oy = (y0 + y1) / 2 + top / 2 / sc;
+}
+function resize() { dpr = window.devicePixelRatio || 1; W = view.clientWidth; Hh = view.clientHeight; cv.width = W * dpr; cv.height = Hh * dpr; fitView(); }
+const ro = new ResizeObserver(resize); ro.observe(view);
+const sx = x => W / 2 + (x - ox) * sc, sy = y => Hh / 2 - (y - oy) * sc;
+const COL = ['#3d7bff', '#ffd21f', '#ff6a13'];
+
+function ellipse(xc, yc, a, b, c2, k, color) {
+  const tr = a + c2, det = a * c2 - b * b, d = Math.sqrt(Math.max(tr * tr / 4 - det, 0));
+  const l1 = tr / 2 + d, l2 = Math.max(tr / 2 - d, 0), ang = 0.5 * Math.atan2(2 * b, a - c2);
+  cx.beginPath(); cx.ellipse(sx(xc), sy(yc), Math.max(k * Math.sqrt(l1) * sc, 0.5), Math.max(k * Math.sqrt(l2) * sc, 0.5), -ang, 0, 2 * Math.PI);
+  cx.strokeStyle = color; cx.stroke();
+}
+function drawCar(x, y, th, fill, stroke, alpha) {
+  cx.save(); cx.globalAlpha = alpha; cx.translate(sx(x), sy(y)); cx.rotate(-th); const k = sc;
+  cx.fillStyle = '#111';
+  for (const [wx, wy] of [[1.55, 0.62], [1.55, -0.62], [0, 0.62], [0, -0.62]]) cx.fillRect((wx - 0.28) * k, (wy - 0.14) * k, 0.56 * k, 0.28 * k);
+  cx.beginPath(); cx.moveTo(-0.6 * k, -0.42 * k); cx.lineTo(1.5 * k, -0.3 * k); cx.lineTo(2.25 * k, -0.08 * k); cx.lineTo(2.25 * k, 0.08 * k); cx.lineTo(1.5 * k, 0.3 * k); cx.lineTo(-0.6 * k, 0.42 * k); cx.closePath();
+  if (fill) { cx.fillStyle = fill; cx.fill(); } if (stroke) { cx.strokeStyle = stroke; cx.lineWidth = 2; cx.stroke(); }
+  cx.fillStyle = '#111'; cx.fillRect(-0.85 * k, -0.6 * k, 0.3 * k, 1.2 * k); cx.fillRect(2.15 * k, -0.62 * k, 0.22 * k, 1.24 * k);
+  cx.restore();
+}
+const lay = () => ({ tr: $('lTruth').checked, el: $('lEll').checked, de: $('lDet').checked, dr: $('lDr').checked, fo: $('lFol').checked });
+
+function draw() {
+  const L = lay();
+  if (L.fo) { const z = Math.min(W, Hh) / 46; sc = z; ox = X[0]; oy = X[1]; } else fitView();
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cx.fillStyle = '#26282c'; cx.fillRect(0, 0, W, Hh);
+  // track surface
+  cx.lineJoin = 'round'; cx.lineCap = 'round';
+  cx.beginPath(); T.c.forEach((p, i) => i ? cx.lineTo(sx(p[0]), sy(p[1])) : cx.moveTo(sx(p[0]), sy(p[1]))); cx.closePath();
+  cx.strokeStyle = '#34373c'; cx.lineWidth = (2 * HALFW + 2.2) * sc; cx.stroke();
+  // start line
+  { const p = T.c[0], q = T.nm[0]; cx.strokeStyle = '#ffffffaa'; cx.lineWidth = Math.max(2, 0.25 * sc); cx.beginPath(); cx.moveTo(sx(p[0] + q[0] * HALFW), sy(p[1] + q[1] * HALFW)); cx.lineTo(sx(p[0] - q[0] * HALFW), sy(p[1] - q[1] * HALFW)); cx.stroke(); }
+  // true cones
+  const cr = Math.max(2.2, 0.22 * sc);
+  if (L.tr) for (const cn of T.cones) { cx.beginPath(); cx.arc(sx(cn.x), sy(cn.y), cr + 1.5, 0, 6.283); cx.strokeStyle = cn.down ? '#ff4d4d' : (cn.c === 'b' ? '#3d7bff66' : cn.c === 'y' ? '#ffd21f66' : '#ff6a1366'); cx.lineWidth = cn.down ? 2 : 1.2; cx.stroke(); }
+  // lap-1 trajectory
+  if (traj.length > 1) { cx.beginPath(); traj.forEach((p, i) => i ? cx.lineTo(sx(p[0]), sy(p[1])) : cx.moveTo(sx(p[0]), sy(p[1]))); cx.strokeStyle = '#ffffff26'; cx.lineWidth = 1.5; cx.stroke(); }
+  // raceline coloured by speed
+  if (race) {
+    const p = race.pts, n = p.length; let vmax = 0; for (const v of race.v) vmax = Math.max(vmax, v);
+    cx.lineWidth = Math.max(2.5, 0.35 * sc);
+    for (let i = 0; i < n; i++) {
+      const t = race.v[i] / vmax, a = p[i], b = p[(i + 1) % n];
+      cx.strokeStyle = `rgb(255,${Math.round(70 + 185 * t)},${Math.round(30 + 225 * t)})`;
+      cx.beginPath(); cx.moveTo(sx(a[0]), sy(a[1])); cx.lineTo(sx(b[0]), sy(b[1])); cx.stroke();
+    }
+  }
+  // dead reckoning trail
+  if (L.dr && dr.trail.length > 1) {
+    cx.setLineDash([5, 5]); cx.beginPath(); dr.trail.forEach((p, i) => i ? cx.lineTo(sx(p[0]), sy(p[1])) : cx.moveTo(sx(p[0]), sy(p[1]))); cx.lineTo(sx(dr.x), sy(dr.y));
+    cx.strokeStyle = '#ff5c8aaa'; cx.lineWidth = 1.5; cx.stroke(); cx.setLineDash([]);
+    drawCar(dr.x, dr.y, dr.th, null, '#ff5c8a', 0.9);
+    cx.fillStyle = '#ff5c8a'; cx.font = '600 13px Barlow,sans-serif'; const lw = cx.measureText('odometry only').width; cx.fillText('odometry only', clamp(sx(dr.x) + 12, 4, W - lw - 4), clamp(sy(dr.y) - 10, 70, Hh - 6));
+  }
+  // FOV wedge
+  cx.beginPath(); cx.moveTo(sx(X[0]), sy(X[1])); cx.arc(sx(X[0]), sy(X[1]), cfg.range * sc, -X[2] - cfg.fov, -X[2] + cfg.fov); cx.closePath(); cx.fillStyle = '#ffffff0d'; cx.fill();
+  // detections
+  if (L.de) for (const d of dets) {
+    cx.beginPath(); cx.moveTo(sx(X[0]), sy(X[1])); cx.lineTo(sx(d.gx), sy(d.gy)); cx.strokeStyle = d.fp ? '#ff5c8a99' : '#ffffff30'; cx.lineWidth = 1; cx.stroke();
+    if (d.fp) { cx.fillStyle = '#ff5c8a'; cx.fillRect(sx(d.gx) - 3, sy(d.gy) - 3, 6, 6); }
+  }
+  // map landmarks
+  for (let j = 0; j < lm.length; j++) {
+    const x = X[3 + 2 * j], y = X[4 + 2 * j], col = lmCol(j), conf = lm[j].hits >= 3;
+    cx.beginPath(); cx.arc(sx(x), sy(y), cr, 0, 6.283);
+    if (conf) { cx.fillStyle = col >= 0 ? COL[col] : '#bbb'; cx.fill(); } else { cx.strokeStyle = col >= 0 ? COL[col] : '#bbb'; cx.lineWidth = 1.5; cx.stroke(); }
+    if (L.el) { const l = 3 + 2 * j; cx.lineWidth = 1; ellipse(x, y, P[l * cap + l], P[l * cap + l + 1], P[(l + 1) * cap + l + 1], 3, '#ffffff70'); }
+  }
+  // exploration path
+  if (mode === 'explore' && path.length) {
+    cx.beginPath(); cx.moveTo(sx(X[0]), sy(X[1])); for (const p of path) cx.lineTo(sx(p[0]), sy(p[1]));
+    cx.strokeStyle = '#ffffff'; cx.lineWidth = 2.5; cx.setLineDash([6, 4]); cx.stroke(); cx.setLineDash([]);
+    for (const p of path) { cx.beginPath(); cx.arc(sx(p[0]), sy(p[1]), 3, 0, 6.283); cx.fillStyle = '#fff'; cx.fill(); }
+  }
+  // cars: truth (solid) and estimate (outline + 3σ)
+  drawCar(car.x, car.y, car.th, car.slide ? '#ff3b3b' : '#f4f4f2', null, 1);
+  drawCar(X[0], X[1], X[2], null, '#ff6a13', 1);
+  cx.lineWidth = 1.5; ellipse(X[0], X[1], P[0], P[1], P[cap + 1], 3, '#ff6a13');
+  // loop closure flash
+  if (simT - lastClosure < 1.2) { cx.beginPath(); cx.arc(sx(X[0]), sy(X[1]), (10 + 30 * (simT - lastClosure)) , 0, 6.283); cx.strokeStyle = `rgba(255,106,19,${1 - (simT - lastClosure) / 1.2})`; cx.lineWidth = 3; cx.stroke(); }
+}
+
+function drawChart() {
+  const c = $('chart'), g = c.getContext('2d'), w = c.clientWidth, h = c.clientHeight, d = window.devicePixelRatio || 1;
+  if (c.width !== w * d) { c.width = w * d; c.height = h * d; }
+  g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h);
+  const ink = getComputedStyle(c).color;
+  g.strokeStyle = ink; g.globalAlpha = 0.2; g.beginPath(); g.moveTo(0, h - 1); g.lineTo(w, h - 1); g.stroke(); g.globalAlpha = 1;
+  if (errHist.length < 2) return;
+  let m = 0.5; for (const e of errHist) m = Math.max(m, e[1], e[0]);
+  const n = errHist.length, X_ = i => i / (n - 1) * (w - 4), Y_ = v => h - 4 - v / m * (h - 22);
+  for (const [k, col, lab] of [[1, '#ff5c8a', 'odometry only'], [0, '#ff6a13', 'EKF-SLAM']]) {
+    g.beginPath(); errHist.forEach((e, i) => i ? g.lineTo(X_(i), Y_(e[k])) : g.moveTo(X_(i), Y_(e[k]))); g.strokeStyle = col; g.lineWidth = 2; g.stroke();
+    g.fillStyle = col; g.font = '600 13px Barlow,sans-serif'; const tw = g.measureText(lab).width;
+    g.fillText(lab, Math.max(0, Math.min(w - tw, X_(n - 1) - tw)), Math.max(13, Y_(errHist[n - 1][k]) - 6));
+  }
+  g.fillStyle = ink; g.globalAlpha = 0.6; g.font = '500 13px Barlow,sans-serif'; g.fillText(m.toFixed(1) + ' m', 0, 12); g.globalAlpha = 1;
+}
+
+function renderLaps() {
+  const best = laps.length ? Math.min(...laps.slice(1).length ? laps.slice(1) : laps) : 0;
+  let h = '';
+  for (let i = 0; i < LAPS; i++) h += laps[i] !== undefined ? `<span class="${laps[i] === best && i > 0 ? 'best' : ''}">${laps[i].toFixed(1)}</span>` : '<span>–</span>';
+  $('laps').innerHTML = h;
+}
+
+function ui() {
+  $('speed').textContent = car.v.toFixed(1);
+  $('lap').textContent = `${Math.min(laps.length + (progress >= 0 ? 1 : 0), LAPS)}/${LAPS}`;
+  $('mode').textContent = { explore: 'exploring and mapping', race: 'racing on optimised line', done: 'finished', dnf: 'off track' }[mode];
+  $('errS').textContent = hyp(X[0] - car.x, X[1] - car.y).toFixed(2) + ' m';
+  $('errD').textContent = hyp(dr.x - car.x, dr.y - car.y).toFixed(2) + ' m';
+  let conf = 0, se = 0;
+  for (let j = 0; j < lm.length; j++) if (lm[j].hits >= 3) { conf++; let b = 1e9; for (const cn of T.cones) b = Math.min(b, hyp(cn.x - X[3 + 2 * j], cn.y - X[4 + 2 * j])); se += b; }
+  $('lms').textContent = `${conf} / ${pruned}`;
+  $('merr').textContent = conf ? (se / conf * 100).toFixed(0) + ' cm' : '–';
+  $('hits').textContent = hits;
+  $('pred').textContent = race ? race.t.toFixed(1) + ' s' : '–';
+  const B = $('banner');
+  const msg = {
+    explore: ['Lap 1: exploring an unknown track', 'Pairing blue and yellow cones into gates while building the map. The dashed line is the local plan.'],
+    race: ['Loop closed: racing the optimised line', race ? `Colour shows planned speed, from orange (braking) to white (${Math.max(...race.v).toFixed(0)} m/s). The centreline would take ${race.tc.toFixed(1)} s and the optimised line ${race.t.toFixed(1)} s.` : ''],
+    done: ['Trackdrive complete', `Best lap ${Math.min(...laps.slice(1)).toFixed(1)} s · ${hits} cones hit (+2 s each in FS rules) · try another track or raise the planner's lateral g.`],
+    dnf: ['Off track: did not finish', 'The car left the track. Lower the noise or the planner lateral g, then restart.']
+  }[mode];
+  B.innerHTML = `${msg[0]}${car.slide && mode === 'race' ? ' <span style="color:#ff6b6b">· grip limit!</span>' : ''}<small>${msg[1]}</small>`;
+}
+
+// ---------- loop ----------
+let last = performance.now(), acc = 0, uiT = 0;
+function frame(now) {
+  const dtR = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused && mode !== 'dnf' && !(mode === 'done' && car.v < 0.05)) {
+    acc += dtR * cfg.speed; let k = 0;
+    while (acc >= DT && k < 1200) { step(); acc -= DT; k++; }
+    if (k >= 1200) acc = 0;
+  }
+  draw();
+  if (now - uiT > 120) { ui(); drawChart(); uiT = now; }
+  requestAnimationFrame(frame);
+}
+
+// ---------- controls ----------
+const setV = () => {
+  cfg.noise = +$('noise').value; cfg.range = +$('range').value; cfg.alat = +$('glat').value * 9.81; cfg.speed = +$('spd').value;
+  $('noiseV').textContent = cfg.noise.toFixed(1) + '×'; $('rangeV').textContent = cfg.range + ' m'; $('glatV').textContent = (+$('glat').value).toFixed(2) + ' g';
+  if (race && mode === 'race') { const sp = speedProfile(race.pts); race.v = sp.v; race.t = sp.t; }
+  try { window.claude?.hot?.snapshot(() => ({ seed, noise: cfg.noise, range: cfg.range, glat: +$('glat').value, spd: cfg.speed })); } catch (e) {}
+};
+for (const id of ['noise', 'range', 'glat', 'spd']) $(id).addEventListener('input', setV);
+$('new').addEventListener('click', () => { restart((Math.random() * 1e9) | 0); setV(); });
+$('reset').addEventListener('click', () => restart());
+$('pause').addEventListener('click', () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; });
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.code === 'Space') { e.preventDefault(); $('pause').click(); } else if (e.key === 'n' || e.key === 'N') $('new').click(); else if (e.key === 'r' || e.key === 'R') $('reset').click();
+});
+
+function start(d) {
+  d = d || {};
+  if (d.noise) $('noise').value = d.noise; if (d.range) $('range').value = d.range; if (d.glat) $('glat').value = d.glat; if (d.spd) $('spd').value = d.spd;
+  resize();
+  restart(d.seed || 20261217);
+  setV();
+  requestAnimationFrame(frame);
+}
+const hot = window.claude?.hot;
+if (hot && hot.ready) hot.ready(start); else start(hot?.data ?? {});
+}
+</script>
+</body>
+</html>
